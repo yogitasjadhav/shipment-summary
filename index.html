@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shipment Summary</title>
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      font-family: Arial, sans-serif;
+      line-height: 1.5;
+      color: #202124;
+      background: #f5f7fa;
+    }
+    main { max-width: 900px; margin: 0 auto; }
+    h1 { margin-top: 0; }
+    h2 { font-size: 1.15rem; margin-bottom: 8px; }
+    p { margin-top: 0; }
+    .panel {
+      background: white;
+      border: 1px solid #dfe3e8;
+      border-radius: 10px;
+      padding: 16px;
+      margin: 16px 0;
+      overflow: hidden;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: #f1f3f4;
+      border-radius: 6px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 0.88rem;
+    }
+    button {
+      border: 0;
+      border-radius: 7px;
+      padding: 11px 16px;
+      margin: 4px 8px 4px 0;
+      font-size: 1rem;
+      cursor: pointer;
+      background: #185abc;
+      color: white;
+    }
+    button:disabled { background: #9aa0a6; cursor: not-allowed; }
+    #status { font-weight: bold; }
+    .error { color: #b3261e; }
+    @media (max-width: 480px) {
+      body { padding: 16px 10px; }
+      .panel { padding: 12px; }
+      button { width: 100%; margin-right: 0; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Shipment Summary</h1>
+  <p>This page runs the Python shipment report using the orders in orders.csv.</p>
+
+  <section class="panel">
+    <h2>Python code</h2>
+    <pre id="pythonCode">Loading shipment_summary.py...</pre>
+  </section>
+
+  <section class="panel">
+    <h2>Order data (orders.csv)</h2>
+    <pre id="csvData">Loading orders.csv...</pre>
+  </section>
+
+  <section class="panel">
+    <h2>Run the report</h2>
+    <p id="status" role="status">Loading Python and project files...</p>
+    <button id="runButton" disabled>Run the summary</button>
+    <button id="downloadButton" disabled>Download summary.txt</button>
+    <h2>Output</h2>
+    <pre id="output">The report output will appear here.</pre>
+  </section>
+
+  <section class="panel">
+    <h2>Expected output</h2>
+    <pre>Shipped revenue by warehouse:
+Chennai: Rs 1800
+Madurai: Rs 0
+Pune: Rs 4085
+Orders cancelled: 1
+Warehouse with most pending orders: Chennai (2)
+Total shipped revenue: Rs 5885</pre>
+  </section>
+</main>
+
+<script>
+  let pyodide;
+  let pythonSource = "";
+  let csvSource = "";
+
+  const statusBox = document.getElementById("status");
+  const runButton = document.getElementById("runButton");
+  const downloadButton = document.getElementById("downloadButton");
+  const outputBox = document.getElementById("output");
+
+  async function loadProject() {
+    try {
+      if (typeof loadPyodide !== "function") {
+        throw new Error("Python could not be loaded. Check your internet connection and try again.");
+      }
+
+      pyodide = await loadPyodide();
+
+      const pythonResponse = await fetch("shipment_summary.py");
+      if (!pythonResponse.ok) {
+        throw new Error("Could not find shipment_summary.py. Check that it is in the same folder as index.html.");
+      }
+
+      const csvResponse = await fetch("orders.csv");
+      if (!csvResponse.ok) {
+        throw new Error("Could not find orders.csv. Check that it is in the same folder as index.html.");
+      }
+
+      pythonSource = await pythonResponse.text();
+      csvSource = await csvResponse.text();
+
+      document.getElementById("pythonCode").textContent = pythonSource;
+      document.getElementById("csvData").textContent = csvSource;
+
+      // Put the CSV file into Python's file system before running the script.
+      pyodide.FS.writeFile("orders.csv", csvSource);
+
+      statusBox.textContent = "Python and both project files are ready.";
+      runButton.disabled = false;
+    } catch (error) {
+      statusBox.textContent = error.message || "Python failed to load.";
+      statusBox.classList.add("error");
+      document.getElementById("pythonCode").textContent = "The Python file could not be loaded.";
+      document.getElementById("csvData").textContent = "The CSV file could not be loaded.";
+    }
+  }
+
+  runButton.addEventListener("click", async () => {
+    runButton.disabled = true;
+    downloadButton.disabled = true;
+    outputBox.textContent = "Running...";
+    statusBox.textContent = "Running the Python report...";
+
+    try {
+      // Capture the Python program's printed output for the page.
+      pyodide.setStdout({ batched: (text) => {
+        outputBox.textContent += (outputBox.textContent === "Running..." ? "" : "\n") + text;
+      }});
+
+      outputBox.textContent = "";
+      await pyodide.runPythonAsync(pythonSource);
+
+      statusBox.textContent = "The summary has been created.";
+      downloadButton.disabled = false;
+    } catch (error) {
+      outputBox.textContent = String(error);
+      statusBox.textContent = "Python could not run the report.";
+      statusBox.classList.add("error");
+    } finally {
+      runButton.disabled = false;
+    }
+  });
+
+  downloadButton.addEventListener("click", () => {
+    try {
+      const fileData = pyodide.FS.readFile("summary.txt");
+      const blob = new Blob([fileData], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "summary.txt";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      statusBox.textContent = "The summary file is not available. Run the summary first.";
+      statusBox.classList.add("error");
+    }
+  });
+
+  // Start Python and load the two project files when the page opens.
+  window.addEventListener("load", loadProject);
+</script>
+</body>
+</html>
